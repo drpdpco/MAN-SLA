@@ -179,3 +179,9 @@ table.t #datesRow:hover td{background:transparent}
 .taskrow.s-upcoming{opacity:.85}
 .opensoon{align-items:center;text-align:center;padding:36px 20px}
 .opensoon h2{font-size:1.5rem;color:var(--accent)}
+/* program (branch) switcher at the top of the teacher menu */
+.navgroup .lbl.show{display:block}
+.progsel{width:100%;padding:9px 10px;border-radius:10px;border:1.5px solid var(--accent);background:var(--accent-soft);color:var(--ink);font:600 .92rem var(--f-body);cursor:pointer}
+.progpick{border:1.5px solid var(--line);transition:border-color .15s,transform .15s}
+.progpick:hover,.progpick:focus-visible{border-color:var(--accent);transform:translateY(-1px)}
+.progpick b{font-size:1.05rem}
