@@ -14,6 +14,8 @@ const programField = (id, value = '', must = true) => `<label class="f"><span${m
 const programValue = id => $('#' + id + 'Prog')?.value || '';
 /* the program a teacher is working on (chosen in the menu); students always work in their own program */
 let PROG = '';
+/* programs this person may work on: the admin all of them, a teacher those the admin gave them (Users page) */
+const myPrograms = () => ME?.role === 'admin' ? PROGRAMS : PROGRAMS.filter(p => (ME?.programs || []).includes(p));
 const curProg = () => isStaff(ME) ? PROG : (ME?.program || '');
 const inProg = x => !x.program || x.program === curProg();
 /* batch: chosen from this list, or typed under Other */
@@ -61,7 +63,7 @@ const Demo = {
       const mk = async (uid, name, email, role, roll, batch, program = '') => ({uid, name, email, role, roll, batch, program, createdAt: now, pw: await pwHash(email, 'demo1234')});
       const users = [
         await mk('admin1', 'Admin (HOD)', 'admin@demo.man', 'admin', '', ''),
-        await mk('teach1', 'Prof. S. Kulkarni', 'teacher@demo.man', 'teacher', '', ''),
+        {...await mk('teach1', 'Prof. S. Kulkarni', 'teacher@demo.man', 'teacher', '', ''), programs: ['Computer Engineering', 'Civil Engineering']},
         await mk('stu1', 'Aarav Shinde', 'aarav@demo.man', 'student', '01', 'Batch-A', 'Computer Engineering'),
         await mk('stu2', 'Sneha Pawar', 'sneha@demo.man', 'student', '02', 'Batch-A', 'Computer Engineering'),
         await mk('stu3', 'Omkar Jadhav', 'omkar@demo.man', 'student', '01', 'Batch-A', 'Civil Engineering')];
@@ -157,28 +159,65 @@ const Demo = {
 /* ---------- Google Sheet backend (Google Apps Script web app) ---------- */
 const Sheet = {
   mode: 'sheet', TKEY: 'man-sla-session',
+  /* Speed: Google answers each trip in about a second or more, whatever is asked. So
+     1. requests made at about the same moment travel together in one trip ("batch");
+     2. lists just loaded are kept for a short time (READ_TTL) and the same request is not sent twice;
+     3. any change (saving, marking, deleting...) forgets the kept lists, so the next page loads fresh data. */
+  READS: ['listUsers', 'listGroups', 'listAssignments', 'listSubmissions', 'listCatalog', 'getSetting', 'listRemoved'],
+  READ_TTL: 30000, kept: new Map(), queue: [], timer: 0,
+  clearCache() { this.kept.clear(); },
   async call(action, body = {}) {
+    const read = this.READS.includes(action);
+    if (['me', 'ping', 'downloadFile'].includes(action)) return this.send(action, body); // nothing changes: keep the lists
+    if (!read) { this.clearCache(); try { return await this.send(action, body); } finally { this.clearCache(); } }
+    const key = action + JSON.stringify(body), hit = this.kept.get(key);
+    if (hit && Date.now() - hit.t < this.READ_TTL) return structuredClone(await hit.p);
+    const p = this.send(action, body), entry = {t: Date.now(), p};
+    this.kept.set(key, entry);
+    p.catch(() => { if (this.kept.get(key) === entry) this.kept.delete(key); });
+    return structuredClone(await p);
+  },
+  /* queue the request; everything queued within a few milliseconds goes in one trip */
+  send(action, body) {
+    if (action === 'uploadFile' || action === 'downloadFile' || action === 'signIn' || action === 'register') return this.post([{action, ...body}], false).then(r => r[0]);
+    return new Promise((resolve, reject) => {
+      this.queue.push({c: {action, ...body}, resolve, reject});
+      if (!this.timer) this.timer = setTimeout(() => this.flush(), 12);
+    });
+  },
+  async flush() {
+    const q = this.queue; this.queue = []; this.timer = 0;
+    let rs;
+    try { rs = await this.post(q.map(x => x.c), q.length > 1); } catch (e) { q.forEach(x => x.reject(e)); return; }
+    q.forEach((x, i) => rs[i]?.__err ? x.reject(rs[i].__err) : x.resolve(rs[i]));
+  },
+  /* one trip; returns the answers in order (a failed answer as {__err}) */
+  async post(calls, batch) {
     let r;
     try {
-      const res = await fetch(API_URL, {method: 'POST', body: JSON.stringify({action, token: this.token || '', ...body})});
+      const res = await fetch(API_URL, {method: 'POST', body: JSON.stringify(batch ? {action: 'batch', token: this.token || '', calls} : {...calls[0], token: this.token || ''})});
       r = await res.json();
     } catch { throw {code: 'auth/network-request-failed'}; }
-    if (!r || !r.ok) {
-      const e = {code: r?.code || '', message: r?.error || 'The server did not answer. Try again.'};
-      if (e.code === 'app/session' && this.token && action !== 'signOut') { this.forget(); this.cb && this.cb(null); }
-      throw e;
-    }
-    return r.data;
+    const answers = batch ? (r && r.ok && Array.isArray(r.data) ? r.data : calls.map(() => r)) : [r];
+    return answers.map((a, i) => {
+      if (a && a.ok) return a.data;
+      const e = {code: a?.code || '', message: a?.error || 'The server did not answer. Try again.'};
+      if (e.code === 'app/session' && this.token && calls[i].action !== 'signOut') { this.forget(); this.clearCache(); this.cb && this.cb(null); }
+      return {__err: e};
+    });
   },
+  /* start loading what every page needs, in the same trip as the sign-in check */
+  prefetch() { for (const a of ['listGroups', 'listCatalog', 'listAssignments']) this.call(a).catch(() => {}); },
   keep(t) { this.token = t; try { localStorage.setItem(this.TKEY, t); } catch {} },
-  forget() { this.token = null; try { localStorage.removeItem(this.TKEY); } catch {} },
+  forget() { this.token = null; this.clearCache(); try { localStorage.removeItem(this.TKEY); } catch {} },
   async init() { try { this.token = localStorage.getItem(this.TKEY); } catch { this.token = null; } },
   async onAuth(cb) {
     this.cb = cb; if (!this.token) return cb(null);
-    try { cb(await this.call('me')); }
+    const me = this.call('me'); this.prefetch();
+    try { cb(await me); }
     catch (e) { if (e.code !== 'app/session') { this.forget(); toast(errMsg(e)); cb(null); } }
   },
-  async signIn(email, pw) { const r = await this.call('signIn', {email, password: pw}); this.keep(r.token); this.cb(r.user); },
+  async signIn(email, pw) { const r = await this.call('signIn', {email, password: pw}); this.keep(r.token); this.prefetch(); this.cb(r.user); },
   async signUp(d) { const r = await this.call('register', d); this.keep(r.token); this.cb(r.user); },
   async completeProfile(d) { this.cb(await this.call('completeProfile', d)); },
   async signOut() { const t = this.token; this.forget(); this.cb(null); if (t) fetch(API_URL, {method: 'POST', body: JSON.stringify({action: 'signOut', token: t})}).catch(() => {}); },
@@ -776,21 +815,22 @@ async function usersView(main) {
   const users = all.sort((a, b) => ROLES.indexOf(b.role) - ROLES.indexOf(a.role) || String(a.batch).localeCompare(String(b.batch)) || String(a.roll).localeCompare(String(b.roll), undefined, {numeric: true}) || String(a.name).localeCompare(String(b.name)));
   const batches = [...new Set(users.map(u => (u.batch || '').trim()).filter(Boolean))].sort();
   const f = store.get('usersFilter', {role: '', batch: '', program: ''});
-  const shown = users.filter(u => (!f.role || u.role === f.role) && (!f.batch || (u.batch || '').trim() === f.batch) && (!f.program || (f.program === '-' ? !u.program : u.program === f.program)));
+  const shown = users.filter(u => (!f.role || u.role === f.role) && (!f.batch || (u.batch || '').trim() === f.batch) && (!f.program || (f.program === '-' ? !u.program && !(u.programs || []).length && u.role !== 'admin' : u.program === f.program || (u.programs || []).includes(f.program))));
   const subCount = uid => subs.filter(s => s.studentId === uid).length;
   const sel = new Set();
-  main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Administration</span>${roleChip('admin')}</div><h1>Users and roles</h1><p class="lede">Everyone registers as a student. Give teachers the <b>teacher</b> role here, and remove accounts that should no longer use the app, such as students who have left or a batch that has finished the course.</p></header>
+  main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Administration</span>${roleChip('admin')}</div><h1>Users and roles</h1><p class="lede">Everyone registers as a student. Give teachers the <b>teacher</b> role here and tick the <b>programs</b> each teacher teaches, and remove accounts that should no longer use the app, such as students who have left or a batch that has finished the course.</p></header>
     <div class="row"><label class="f" style="flex-direction:row;align-items:center;gap:8px">Role<select id="ufRole"><option value="">All roles</option>${ROLES.map(r => `<option${r === f.role ? ' selected' : ''}>${r}</option>`).join('')}</select></label>
       <label class="f" style="flex-direction:row;align-items:center;gap:8px">Program<select id="ufProg"><option value="">All programs</option>${PROGRAMS.map(p => `<option${p === f.program ? ' selected' : ''}>${esc(p)}</option>`).join('')}<option value="-"${f.program === '-' ? ' selected' : ''}>Not chosen</option></select></label>
       <label class="f" style="flex-direction:row;align-items:center;gap:8px">Batch<select id="ufBatch"><option value="">All batches</option>${batches.map(b => `<option${b === f.batch ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
       <span class="spacer" style="flex:1"></span><button class="btn" id="uRemoveSel" disabled>Remove selected</button></div>
     <div id="uConfirm" hidden></div>
-    <div class="tw"><table class="t"><thead><tr><th><input type="checkbox" id="uAll" aria-label="Select all shown users"></th><th>Name</th><th>Email</th><th>Roll</th><th>Enrolment No.</th><th>Program</th><th>Batch</th><th class="num">Submissions</th><th>Role</th><th></th></tr></thead><tbody>${shown.map(u => { const me = u.uid === ME.uid; return `<tr><td>${me ? '' : `<input type="checkbox" data-sel="${esc(u.uid)}" aria-label="Select ${esc(u.name || u.email || '')}">`}</td><td>${esc(u.name || '')}</td><td class="small">${esc(u.email || '')}</td><td class="mono">${esc(u.roll || '')}</td><td class="mono">${esc(u.enrol || '')}</td><td>${u.role === 'student' ? `<select data-uprog="${esc(u.uid)}" aria-label="${esc('Program of ' + (u.name || u.email || ''))}"><option value="">Not chosen</option>${PROGRAMS.map(p => `<option${p === u.program ? ' selected' : ''}>${esc(p)}</option>`).join('')}${u.program && !PROGRAMS.includes(u.program) ? `<option selected>${esc(u.program)}</option>` : ''}</select>` : `<span class="small muted">${esc(u.program || '')}</span>`}</td><td>${esc(u.batch || '')}</td><td class="num">${subCount(u.uid) || ''}</td><td>${me ? roleChip(u.role) + ' <span class="small muted">(you)</span>' : `<select data-role="${esc(u.uid)}" aria-label="Role for ${esc(u.name || '')}">${ROLES.map(r => `<option${r === u.role ? ' selected' : ''}>${r}</option>`).join('')}</select>`}</td><td>${me ? '' : `<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm ghost" data-setpw="${esc(u.uid)}">Set password</button><button class="btn sm ghost" data-remove="${esc(u.uid)}">Remove</button></div>`}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No users match this filter.</td></tr>'}</tbody></table></div>
+    <div class="tw"><table class="t"><thead><tr><th><input type="checkbox" id="uAll" aria-label="Select all shown users"></th><th>Name</th><th>Email</th><th>Roll</th><th>Enrolment No.</th><th>Program</th><th>Batch</th><th class="num">Submissions</th><th>Role</th><th></th></tr></thead><tbody>${shown.map(u => { const me = u.uid === ME.uid; return `<tr><td>${me ? '' : `<input type="checkbox" data-sel="${esc(u.uid)}" aria-label="Select ${esc(u.name || u.email || '')}">`}</td><td>${esc(u.name || '')}</td><td class="small">${esc(u.email || '')}</td><td class="mono">${esc(u.roll || '')}</td><td class="mono">${esc(u.enrol || '')}</td><td>${u.role === 'student' ? `<select data-uprog="${esc(u.uid)}" aria-label="${esc('Program of ' + (u.name || u.email || ''))}"><option value="">Not chosen</option>${PROGRAMS.map(p => `<option${p === u.program ? ' selected' : ''}>${esc(p)}</option>`).join('')}${u.program && !PROGRAMS.includes(u.program) ? `<option selected>${esc(u.program)}</option>` : ''}</select>` : `${u.role === 'teacher' ? `<div class="stack" style="gap:2px">${PROGRAMS.map(p => `<label class="row small" style="gap:6px;white-space:nowrap"><input type="checkbox" data-tprog="${esc(u.uid)}" value="${esc(p)}"${(u.programs || []).includes(p) ? ' checked' : ''}> ${esc(p.replace(/\s*Engineering$/i, ''))}</label>`).join('')}${(u.programs || []).length ? '' : '<span class="chip bad">None given</span>'}</div>` : '<span class="small muted">All programs</span>'}`}</td><td>${esc(u.batch || '')}</td><td class="num">${subCount(u.uid) || ''}</td><td>${me ? roleChip(u.role) + ' <span class="small muted">(you)</span>' : `<select data-role="${esc(u.uid)}" aria-label="Role for ${esc(u.name || '')}">${ROLES.map(r => `<option${r === u.role ? ' selected' : ''}>${r}</option>`).join('')}</select>`}</td><td>${me ? '' : `<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm ghost" data-setpw="${esc(u.uid)}">Set password</button><button class="btn sm ghost" data-remove="${esc(u.uid)}">Remove</button></div>`}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No users match this filter.</td></tr>'}</tbody></table></div>
     ${sec('Removed', 'Removed accounts', removed.length ? `<p class="small muted">These people are blocked from the app. Their profile, submissions and marks were deleted. <b>Remove permanently</b> also erases their name and details from this list; they stay blocked and cannot be allowed back.</p>
       <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Email</th><th>Roll</th><th>Batch</th><th>Removed</th><th></th></tr></thead><tbody>${removed.map(r => `<tr><td>${esc(r.name || '')}</td><td class="small">${esc(r.email || '')}</td><td class="mono">${esc(r.roll || '')}</td><td>${esc(r.batch || '')}</td><td class="small">${esc(fmtTime(r.removedAt))}</td><td><div class="row"><span class="btnpair"><button class="btn sm" data-restore="${esc(r.uid)}">Allow back</button><button class="btn sm del" data-erase="${esc(r.uid)}">Remove permanently</button></span></div></td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty">No removed accounts.</div>')}</div>`;
   const setF = (k, v) => { f[k] = v; store.set('usersFilter', f); route(); };
   $('#ufRole').onchange = e => setF('role', e.target.value); $('#ufProg').onchange = e => setF('program', e.target.value);
+  $$('[data-tprog]').forEach(c => c.onchange = async () => { const uid = c.dataset.tprog, boxes = $$('[data-tprog]').filter(x => x.dataset.tprog === uid), ps = boxes.filter(x => x.checked).map(x => x.value); boxes.forEach(x => x.disabled = true); try { await API.updateUser(uid, {programs: ps}); toast(ps.length ? 'Teacher now works on: ' + ps.join(', ') + '.' : 'No program given: this teacher cannot allot or evaluate until you tick one.'); } catch (e) { toast(errMsg(e)); } route(); });
   $$('[data-uprog]').forEach(s => s.onchange = async () => { s.disabled = true; try { await API.updateUser(s.dataset.uprog, {program: s.value}); toast('Program changed to ' + (s.value || 'none') + '.'); } catch (e) { toast(errMsg(e)); route(); } s.disabled = false; }); $('#ufBatch').onchange = e => setF('batch', e.target.value);
   const syncSel = () => { const b = $('#uRemoveSel'); b.disabled = !sel.size; b.textContent = sel.size ? `Remove selected (${sel.size})` : 'Remove selected'; };
   $$('[data-sel]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); syncSel(); });
@@ -819,7 +859,7 @@ async function usersView(main) {
     if (pw === null) return; if (pw.length < 6) return toast('Use a password of at least 6 characters.');
     b.disabled = true; try { await API.setPassword(b.dataset.setpw, pw); toast('Password set. They can now sign in with the new password.'); } catch (e) { toast(errMsg(e)); } b.disabled = false;
   });
-  $$('[data-role]').forEach(s => s.onchange = async () => { s.disabled = true; try { await API.updateUser(s.dataset.role, {role: s.value}); toast('Role updated to ' + s.value + '.'); } catch (e) { toast(errMsg(e)); route(); } s.disabled = false; });
+  $$('[data-role]').forEach(s => s.onchange = async () => { s.disabled = true; try { await API.updateUser(s.dataset.role, {role: s.value}); toast('Role updated to ' + s.value + '.' + (s.value === 'teacher' ? ' Now tick the programs this teacher teaches.' : '')); route(); } catch (e) { toast(errMsg(e)); route(); } s.disabled = false; });
 }
 
 /* Profile */
@@ -855,15 +895,17 @@ function renderNav() {
     return;
   }
   $('#side').innerHTML = `
-    <div class="navgroup"><div class="lbl show">Program (branch)</div><select id="progSel" class="progsel" aria-label="Program you are working on">${PROGRAMS.map(p => `<option${p === PROG ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
+    <div class="navgroup"><div class="lbl show">Program (branch)</div>${myPrograms().length === 1 ? `<div class="progsel" style="cursor:default">${esc(PROG)}</div>` : ''}<select id="progSel" class="progsel" aria-label="Program you are working on"${myPrograms().length === 1 ? ' hidden' : ''}>${myPrograms().map(p => `<option${p === PROG ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
     <div class="navgroup"><div class="lbl">Teaching</div>${link('home', 'Dashboard') + link('assign', 'Allot activity') + link('groups', 'Groups') + link('students', 'Marksheets') + link('k6', 'K-6 format') + (ME.role === 'admin' ? link('users', 'Users') : '')}${link('catalog', ME.role === 'admin' ? 'Assignment & MP list' : 'Micro-Project List')}${link('profile', 'My profile')}</div>`;
 }
 function setProgram(p) { PROG = p; store.set('program-' + ME.uid, p); groupsLoaded = false; GROUPS = []; if (/^(review|group|marksheet)-/.test((location.hash || '').slice(1))) location.hash = '#home'; else route(); }
 document.addEventListener('change', e => { if (e.target.id === 'progSel') setProgram(e.target.value); });
 /* first screen for a teacher who has not chosen a program yet */
 async function programPicker(main) {
-  main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Teaching</span>${roleChip(ME.role)}</div><h1>Choose the program</h1><p class="lede">Management (315301) is taught to ${PROGRAMS.length} programs. Choose one: the dashboard, groups, allotting, evaluation, marksheets and K-6 then show only the students of that program. You can switch at any time from the menu.</p></header>
-    <div class="grid3">${PROGRAMS.map(p => `<button class="card stack progpick" type="button" data-pickprog="${esc(p)}" style="text-align:left;cursor:pointer"><b>${esc(p)}</b><span class="small muted" data-progcount="${esc(p)}">&nbsp;</span></button>`).join('')}</div></div>`;
+  const ok = myPrograms();
+  if (!ok.length) { main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Teaching</span>${roleChip(ME.role)}</div><h1>No program yet</h1><p class="lede">The admin has not given you a program (branch) yet. Ask the admin to tick your program in <b>Users</b>, then sign out and sign in again.</p></header><div class="row"><button class="btn" data-signout>Sign out</button></div></div>`; return; }
+  main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Teaching</span>${roleChip(ME.role)}</div><h1>Choose the program</h1><p class="lede">${ME.role === 'admin' ? `Management (315301) is taught to ${PROGRAMS.length} programs.` : `The admin has given you ${ok.length} programs.`} Choose one: the dashboard, groups, allotting, evaluation, marksheets and K-6 then show only the students of that program. You can switch at any time from the menu.</p></header>
+    <div class="grid3">${ok.map(p => `<button class="card stack progpick" type="button" data-pickprog="${esc(p)}" style="text-align:left;cursor:pointer"><b>${esc(p)}</b><span class="small muted" data-progcount="${esc(p)}">&nbsp;</span></button>`).join('')}</div></div>`;
   $$('[data-pickprog]').forEach(b => b.onclick = () => setProgram(b.dataset.pickprog));
   try { const u = await RAW.listUsers(); $$('[data-progcount]').forEach(el => { const n = u.filter(x => x.role === 'student' && x.program === el.dataset.progcount).length; el.textContent = n + ' student' + (n === 1 ? '' : 's') + ' registered'; }); } catch {}
 }
@@ -897,7 +939,7 @@ VIEWS.library = VIEWS.home;
    middle of something (a box in focus, or a button waiting for its second click). */
 let lastRoute = 0;
 const busy = () => { const e = document.activeElement; return (e && e.matches('input:not([type=checkbox]),textarea,select')) || !!$('[data-confirm="1"]') ; };
-function freshen(minAge) { if (!ME || ME.incomplete || document.hidden || $('#view').dataset.view !== 'home' || Date.now() - lastRoute < minAge || busy()) return; route(); }
+function freshen(minAge) { if (!ME || ME.incomplete || document.hidden || $('#view').dataset.view !== 'home' || Date.now() - lastRoute < minAge || busy()) return; API.clearCache?.(); groupsLoaded = false; route(); }
 document.addEventListener('visibilitychange', () => freshen(10000));
 window.addEventListener('focus', () => freshen(10000));
 setInterval(() => freshen(55000), 60000);
@@ -905,10 +947,11 @@ async function route() {
   lastRoute = Date.now();
   if (!ME || ME.incomplete) return;
   const id = (location.hash || '#home').slice(1); const main = $('#view');
-  if (isStaff(ME)) { PROG = store.get('program-' + ME.uid, ''); if (!PROGRAMS.includes(PROG)) { PROG = ''; main.dataset.view = 'pick'; renderNav(); $('#progSel')?.closest('.navgroup')?.remove(); closeMenu(); return programPicker(main); } }
+  if (isStaff(ME)) { const ok = myPrograms(); PROG = store.get('program-' + ME.uid, ''); if (!ok.includes(PROG) && ok.length === 1) { PROG = ok[0]; store.set('program-' + ME.uid, PROG); } if (!ok.includes(PROG)) { PROG = ''; main.dataset.view = 'pick'; renderNav(); $('#progSel')?.closest('.navgroup')?.remove(); closeMenu(); return programPicker(main); } }
   else if (!ME.program && id !== 'profile') { location.hash = '#profile'; return; }
   const sameView = main.dataset.view === id, sy = window.scrollY; main.dataset.view = id;
-  try { if (!groupsLoaded) await refreshGroups(); if (!catalogLoaded) await refreshCatalog(); if (!isStaff(ME)) await refreshAccess(); } catch {}
+  if (API.mode === 'sheet') { const pre = isStaff(ME) ? [API.listUsers(), API.listSubmissions()] : [API.listSubmissions({studentId: ME.uid}), API.listSubmissions({member: ME.uid})]; pre.forEach(p => p.catch(() => {})); } // same trip as the lists below
+  try { await Promise.all([groupsLoaded || refreshGroups(), catalogLoaded || refreshCatalog()]); if (!isStaff(ME)) await refreshAccess(); } catch {}
   renderNav(); closeMenu();
   const staffOnly = ['assign', 'students'].includes(id) || id.startsWith('review-');
   try {
