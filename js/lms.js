@@ -568,8 +568,10 @@ function editDates(tr, a) {
 
 /* Teacher: allot an activity */
 let assignPrefill = null, pickStudent = null;
+/* the online-course instructions students read: the "any one course" list from the K-6 page */
+const courseTask = S => `Complete ANY ONE of the online courses listed below (${S.courses.map(c => c.code).join(", ")}); they are free. Then submit the course you chose, the date you completed it, and the link to your certificate.`;
 async function assignView(main) {
-  loading(main, 'students'); await refreshGroups(); await refreshCatalog();
+  loading(main, 'students'); const [, , k6s] = await Promise.all([refreshGroups(), refreshCatalog(), API.getSetting('k6').catch(() => null)]); const K6S = k6Settings(k6s);
   const users = await API.listUsers(); const studs = users.filter(u => u.role === 'student').sort(byRoll);
   const batches = [...new Set([...studs.map(s => (s.batch || '').trim()), ...GROUPS.map(g => (g.batch || '').trim())].filter(Boolean))].sort();
   const LIST = CATALOG_ITEMS.filter(i => i.kind === 'assignment');
@@ -585,6 +587,9 @@ async function assignView(main) {
       <div class="stack" style="gap:6px"><span class="small" style="font-weight:600;color:var(--muted)">Dates for <span id="asDatesFor"></span></span><div class="grid2"><label class="f"><span class="req">Start: opens for students</span><input type="datetime-local" id="asOpen"></label><label class="f"><span class="req">End: submission deadline</span><input type="datetime-local" id="asDue"></label></div><span class="small muted" id="asDueHint"></span></div>
       <div id="asCatBox" class="stack" style="gap:6px"><label class="f"><span class="req">Assignment from the list</span><select id="asCat">${LIST.length ? '<option value="">Choose an assignment…</option>' : ''}${LIST.map(i => `<option value="cat:${esc(i.id)}">${esc(String(i.no ?? ''))}. ${esc(short(i.title, 110))}${(i.attachments || []).length ? ' (' + i.attachments.length + ' file' + (i.attachments.length === 1 ? '' : 's') + ')' : ''}</option>`).join('')}<option value="">Other: write my own</option></select></label>
         ${LIST.length ? '' : `<span class="small muted">The assignment list is empty. ${ME.role === 'admin' ? 'Upload it under <a href="#catalog">Assignment and micro-project list</a>.' : 'The admin uploads it under Assignment and micro-project list.'}</span>`}</div>
+      <div id="asCrsBox" class="card stack" style="background:var(--accent-soft)" hidden><b>Courses students can choose from (any one)</b>
+        <div class="stack" style="gap:6px">${K6S.courses.map(c => `<div><span class="chip ok">${esc(c.code)}</span> ${esc(c.name)}${safeUrl(c.link) ? ` · <a href="${esc(safeUrl(c.link))}" target="_blank" rel="noopener">open course</a>` : ''}</div>`).join('')}</div>
+        <span class="small muted">When they submit, each student picks one of these; the marks go in that column of the K-6. To change the courses: <a href="#k6" data-k6courses>K-6 format › "Any one course" columns</a>.</span></div>
       <label class="f"><span class="req">Title</span><input type="text" id="asTitle" maxlength="160"></label>
       <label class="f"><span class="req">Instructions for students</span><textarea id="asInst" rows="5" maxlength="5000"></textarea></label>
       <div class="card stack" style="background:var(--bg)"><b>Extra files for your class (optional)</b><span class="small muted">Files from the admin's list are shown to students automatically. Add anything extra here; students can open or download it.</span>
@@ -611,11 +616,11 @@ async function assignView(main) {
   const setKind = k => {
     const prevKind = kind; kind = k; const K = KINDS[k], grp = k === 'microproject';
     const d = dates[k] || {open: startDef, due: endDef}; $('#asOpen').value = d.open; $('#asDue').value = d.due; $('#asDatesFor').textContent = K.label; $('#asDueHint').hidden = k !== 'assignment'; showWhen();
-    $('#asCatBox').hidden = k !== 'assignment'; (grp ? $('#asCatBox') : $('#asMaxBox')).after($('#asToBox')); // micro-project: ask for the groups and their micro projects first
+    $('#asCatBox').hidden = k !== 'assignment'; $('#asCrsBox').hidden = k !== 'course'; (grp ? $('#asCatBox') : $('#asMaxBox')).after($('#asToBox')); // micro-project: ask for the groups and their micro projects first
     $('#asAllLbl').textContent = grp ? `All groups (${GROUPS.length})` : `Whole class: all students (${studs.length})`;
     $('#asBatchLbl').textContent = grp ? 'Groups of one batch' : 'One batch'; $('#asPickLbl').textContent = grp ? 'Selected groups' : 'Selected students';
     const title = $('#asTitle'), inst = $('#asInst');
-    if (k !== 'assignment' && (!title.value || title.value === lastDefault)) { title.value = K.title; inst.value = K.task; lastDefault = K.title; $$('[data-co]').forEach(x => x.checked = true); }
+    if (k !== 'assignment' && (!title.value || title.value === lastDefault)) { title.value = K.title; inst.value = k === 'course' ? courseTask(K6S) : K.task; lastDefault = K.title; $$('[data-co]').forEach(x => x.checked = true); }
     if (k === 'assignment' && prevKind !== 'assignment' && title.value === lastDefault) { title.value = ''; inst.value = ''; $$('[data-co]').forEach(x => x.checked = false); }
     if (prevKind !== k || !$('#asMax').dataset.touched) $('#asMax').value = K.marks;
     syncT();
@@ -900,6 +905,7 @@ function renderNav() {
 }
 function setProgram(p) { PROG = p; store.set('program-' + ME.uid, p); groupsLoaded = false; GROUPS = []; if (/^(review|group|marksheet)-/.test((location.hash || '').slice(1))) location.hash = '#home'; else route(); }
 document.addEventListener('change', e => { if (e.target.id === 'progSel') setProgram(e.target.value); });
+document.addEventListener('click', e => { if (e.target.closest('[data-k6courses]')) window.k6JumpToCourses = true; });
 /* first screen for a teacher who has not chosen a program yet */
 async function programPicker(main) {
   const ok = myPrograms();

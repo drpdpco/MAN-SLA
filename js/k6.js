@@ -90,11 +90,12 @@ async function k6View(main) {
         <div class="grid3"><label class="f">Program (for ${esc(PROG)})<input id="k6Prog" value="${esc(S.program)}"></label><label class="f">Course and code<input id="k6Course" value="${esc(S.course)}"></label><label class="f">Minimum marks (out of ${FINAL_OUT_OF})<input type="number" id="k6Min" min="0" max="${FINAL_OUT_OF}" value="${esc(String(S.minMarks))}"></label></div>
         <label class="f">Faculty name (printed above "Name &amp; Sign of Faculty")<input id="k6Fac" value="${esc(S.faculty || '')}" placeholder="${esc(ME.name || '')}"></label>
         <b>"Any one course" columns</b><span class="small muted">Students choose one of these when they submit their online course, and the marks go in that column.</span>
-        ${S.courses.map((c, i) => `<div class="grid3"><label class="f">Column<input value="${esc(c.code)}" data-cc="${i}" maxlength="12"></label><label class="f">Course name<input value="${esc(c.name)}" data-cn="${i}" placeholder="e.g. Cyber security basics"></label><label class="f">Course link<input type="url" value="${esc(c.link)}" data-cl="${i}" placeholder="https://"></label></div>`).join('')}
+        ${S.courses.map((c, i) => `<div class="grid3"><label class="f">Column<input value="${esc(c.code)}" data-cc="${i}" maxlength="12"></label><label class="f">Course name<input value="${esc(c.name)}" data-cn="${i}" placeholder="e.g. Principles of Management"></label><label class="f">Course link<input type="url" value="${esc(c.link)}" data-cl="${i}" placeholder="https://"></label></div>`).join('')}
         <div class="verdict bad" id="k6Err" hidden></div>
         <div class="row"><button class="btn primary" type="submit">Save sheet details</button></div></form>`)}
     </div>`;
     $('#k6Batch').onchange = e => { store.set('batchFilter', e.target.value); render(); };
+    if (window.k6JumpToCourses) { window.k6JumpToCourses = false; setTimeout(() => $('#k6Form')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50); }
     const now = () => k6Rows(S, D, X, fb); // with the numbers typed since the page was drawn
     const gen = mode => k6PDF(mode, S, now(), fb, note);
     $('#k6Print').onclick = () => gen('print'); $('#k6Pdf').onclick = () => gen('download');
