@@ -73,7 +73,17 @@ async function replaceMpList(progress) {
 }
 /* The admin's list of assignments and micro projects (Firestore "catalog"), cached after sign-in. */
 let CATALOG_ITEMS = [], catalogLoaded = false;
-async function refreshCatalog() { try { CATALOG_ITEMS = (await API.listCatalog()).sort((a, b) => String(a.kind).localeCompare(String(b.kind)) || (+a.no || 0) - (+b.no || 0) || String(a.title).localeCompare(String(b.title))); catalogLoaded = true; } catch {} return CATALOG_ITEMS; } // if it fails, keep what we have and try again on the next page
+const sortCat = l => l.sort((a, b) => String(a.kind).localeCompare(String(b.kind)) || (+a.no || 0) - (+b.no || 0) || String(a.title).localeCompare(String(b.title)));
+async function refreshCatalog() { try { CATALOG_ITEMS = sortCat(await API.listCatalog()); catalogLoaded = true; if (await seedCatalog()) CATALOG_ITEMS = sortCat(await API.listCatalog()); } catch {} return CATALOG_ITEMS; }
+/* Google Sheet: the list starts empty. The first teacher or admin who signs in fills it with the built-in assignments and
+   micro projects (the server does it only once, so a list the admin emptied stays empty). */
+let seedTried = false;
+async function seedCatalog() {
+  if (seedTried || !isStaff(ME) || API.mode !== 'sheet' || !API.seedCatalog) return false;
+  const kinds = new Set(CATALOG_ITEMS.map(i => i.kind)); if (kinds.has('assignment') && kinds.has('microproject')) return false;
+  seedTried = true;
+  try { return (await API.seedCatalog(BUILTIN_LIST().filter(([, d]) => !kinds.has(d.kind)).map(([id, d]) => ({id, ...d})), MP_LIST_ID)) > 0; } catch { return false; }
+} // if it fails, keep what we have and try again on the next page
 const mpId = x => typeof x === 'number' || /^\d+$/.test(String(x)) ? 'mp-' + String(x).padStart(2, '0') : String(x || '');
 /* a micro project by list id (or the old number): the admin's entry, else the built-in list */
 const mpItem = x => { if (!x || x === 'custom') return null; const id = mpId(x); const c = CATALOG_ITEMS.find(i => i.id === id && i.kind === 'microproject'); return c ? {...c, n: c.no, co: c.co || [], lab: c.lab || ''} : null; };
@@ -176,8 +186,8 @@ async function groupsView(main) {
   const render = () => {
     main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Teaching</span><span>›</span><span>Groups</span></div><h1>Groups and micro projects</h1>
       <p class="lede hint">Form the micro-project groups and allot each group one micro project from the admin's list (${MPS.length} micro projects). Then allot a micro-project activity with a deadline from <a href="#assign">Allot an activity</a>; each group submits once.</p>
-      <div class="row"><label class="f" style="flex-direction:row;align-items:center;gap:8px">Batch<select id="gbBatch"><option value="">All batches</option>${batches.map(b => `<option${b === fb ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label><button class="btn primary" id="gbNew">New group</button><a class="btn ghost" href="#catalog">${ME.role === 'admin' ? 'Assignment and micro-project list' : 'Micro-Project List'}</a></div>
-      ${!MPS.length ? `<div class="verdict idle">The micro-project list is empty. Add micro projects under <a href="#catalog">${ME.role === 'admin' ? 'Assignment and micro-project list' : 'Micro-Project List'}</a>.</div>` : ''}
+      <div class="row"><label class="f" style="flex-direction:row;align-items:center;gap:8px">Batch<select id="gbBatch"><option value="">All batches</option>${batches.map(b => `<option${b === fb ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label><button class="btn primary" id="gbNew">New group</button><a class="btn ghost" href="#catalog">Assignment and micro-project list</a></div>
+      ${!MPS.length ? `<div class="verdict idle">The micro-project list is empty. Add micro projects under <a href="#catalog">Assignment and micro-project list</a>.</div>` : ''}
       ${ungrouped.length ? `<div class="verdict idle">${ungrouped.length} student${ungrouped.length === 1 ? ' is' : 's are'} not in a group yet${fb ? ' in ' + esc(fb) : ''}: ${esc(ungrouped.slice(0, 8).map(s => (s.roll ? s.roll + ' ' : '') + s.name).join(', '))}${ungrouped.length > 8 ? '…' : ''}</div>` : ''}</header>
       ${editing ? editorHtml() : ''}
       ${shown.length ? `<div class="tw"><table class="t"><thead><tr><th>Group</th><th>Batch</th><th>Members</th><th>Micro project</th><th>Submission</th><th></th></tr></thead><tbody>${shown.map(g => `<tr><td><b>${esc(g.name)}</b><br><span class="small muted">Guide: ${esc(g.guideName || '—')}</span></td><td>${esc(g.batch || '')}</td><td class="small">${esc((g.memberInfo || []).map(m => (m.roll ? m.roll + ' ' : '') + m.name).join(', '))}</td><td class="small">${esc(groupMpText(g, 60))}</td><td>${mpStatus(g)}</td>
@@ -322,12 +332,11 @@ async function catalogView(main) {
       <div class="row"><button class="btn primary" type="submit" id="ceSave">Save</button><button class="btn ghost" type="button" id="ceCancel">Cancel</button></div></form>`; };
   const addBtn = kind => `<div class="row"><button class="btn primary" data-ceadd="${kind}">+ Add ${kind === 'assignment' ? 'assignment' : 'micro project'}</button></div>`; // at the end of each list
   const render = () => {
-    main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>${admin ? 'Administration' : 'Teaching'}</span></div><h1>${admin ? 'Assignment and micro-project list' : 'Micro-Project List'}</h1>
-      <p class="lede hint">${admin ? 'Upload Assignment 1 to ' + ASSIGNMENTS_PLANNED + ' as you give them, and the micro projects, with question papers and guideline files. You can set the start and end for each assignment, or leave it to the teachers. Teachers see this list and allot assignments to their class and micro projects to student groups.' : 'Add, edit or delete micro projects. All teachers share this list. Allot them to groups from Allot activity.'}</p>
+    main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>${admin ? 'Administration' : 'Teaching'}</span></div><h1>Assignment and micro-project list</h1>
+      <p class="lede hint">${admin ? 'Upload Assignment 1 to ' + ASSIGNMENTS_PLANNED + ' as you give them, and the micro projects, with question papers and guideline files. You can set the start and end for each assignment, or leave it to the teachers. Teachers see this list and allot assignments to their class and micro projects to student groups.' : 'Assignments: use <b>Allot to class</b> to give one to your students (' + esc(PROG) + '). Only the admin adds or edits assignments. Micro projects: add, edit or delete them here (all teachers share this list), then give each group its micro project under <a href="#groups">Groups</a> and allot it from <a href="#assign">Allot activity</a>.'}</p>
       ${admin ? `<div class="row"><button class="btn primary" data-ceadd="assignment">Add assignment</button><button class="btn primary" data-ceadd="microproject">Add micro project</button>${CATALOG_ITEMS.length ? `<button class="btn del" id="ceClear">Delete all ${CATALOG_ITEMS.length} items</button>` : ''}</div>` : ''}</header>
       ${editing ? editorHtml() : offer ? offerHtml() : ''}
-      ${admin ? sec('Individual activity', (n => `Assignments · ${n <= ASSIGNMENTS_PLANNED ? n + ' of ' + ASSIGNMENTS_PLANNED : n} uploaded`)(CATALOG_ITEMS.filter(i => i.kind === 'assignment').length), table('assignment') + addBtn('assignment')) + sec('Group activity', 'Micro projects', table('microproject') + addBtn('microproject'))
-        : table('microproject') + addBtn('microproject') /* teachers: micro projects only; they allot assignments from Allot activity */}</div>`;
+      ${sec('Individual activity', (n => admin ? `Assignments · ${n <= ASSIGNMENTS_PLANNED ? n + ' of ' + ASSIGNMENTS_PLANNED : n} uploaded` : `Assignments · ${n}`)(CATALOG_ITEMS.filter(i => i.kind === 'assignment').length), table('assignment') + (canEdit('assignment') ? addBtn('assignment') : '')) + sec('Group activity', `Micro projects · ${CATALOG_ITEMS.filter(i => i.kind === 'microproject').length}`, table('microproject') + addBtn('microproject'))}</div>`;
     if ($('#mpReplace')) twoStep($('#mpReplace'), 'Confirm: replace the list', async () => {
       const b = $('#mpReplace'); await replaceMpList((n, of) => { b.textContent = `Saving ${n} of ${of}…`; }); await refreshGroups(); offer = false; render(); toast('The micro-project list is replaced. Teachers can see it now.');
     });

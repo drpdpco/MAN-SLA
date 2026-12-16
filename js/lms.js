@@ -242,6 +242,7 @@ const Sheet = {
   listCatalog() { return this.call('listCatalog'); },
   saveCatalog(id, data) { return this.call('saveCatalog', {id: id || '', data}); },
   deleteCatalog(id) { return this.call('deleteCatalog', {id}); },
+  seedCatalog(items, listId) { return this.call('seedCatalog', {items, listId}); },
   async uploadFile(file, onPart) {
     const buf = new Uint8Array(await file.arrayBuffer()); onPart && onPart(1, 1);
     return this.call('uploadFile', {name: file.name, type: file.type || 'application/octet-stream', data: b64(buf)});
@@ -586,7 +587,7 @@ async function assignView(main) {
       <div class="stack" style="gap:6px"><span class="small" style="font-weight:600;color:var(--muted)">Activity type</span><div class="kindpick">${Object.entries(KINDS).filter(([k]) => k !== 'microproject').concat([['microproject', KINDS.microproject]]).sort((x, y) => ['microproject', 'assignment', 'course'].indexOf(x[0]) - ['microproject', 'assignment', 'course'].indexOf(y[0])).map(([k, K]) => `<div class="kindcell"><label class="kindopt"><input type="radio" name="asKind" value="${k}" ${k === kind ? 'checked' : ''}><b>${K.label}</b><span class="small muted">${K.who}</span></label><div class="kindwhen" data-when="${k}" aria-live="polite"></div></div>`).join('')}</div></div>
       <div class="stack" style="gap:6px"><span class="small" style="font-weight:600;color:var(--muted)">Dates for <span id="asDatesFor"></span></span><div class="grid2"><label class="f"><span class="req">Start: opens for students</span><input type="datetime-local" id="asOpen"></label><label class="f"><span class="req">End: submission deadline</span><input type="datetime-local" id="asDue"></label></div><span class="small muted" id="asDueHint"></span></div>
       <div id="asCatBox" class="stack" style="gap:6px"><label class="f"><span class="req">Assignment from the list</span><select id="asCat">${LIST.length ? '<option value="">Choose an assignment…</option>' : ''}${LIST.map(i => `<option value="cat:${esc(i.id)}">${esc(String(i.no ?? ''))}. ${esc(short(i.title, 110))}${(i.attachments || []).length ? ' (' + i.attachments.length + ' file' + (i.attachments.length === 1 ? '' : 's') + ')' : ''}</option>`).join('')}<option value="">Other: write my own</option></select></label>
-        ${LIST.length ? '' : `<span class="small muted">The assignment list is empty. ${ME.role === 'admin' ? 'Upload it under <a href="#catalog">Assignment and micro-project list</a>.' : 'The admin uploads it under Assignment and micro-project list.'}</span>`}</div>
+        ${LIST.length ? '' : `<span class="small muted">The assignment list is empty. ${ME.role === 'admin' ? 'Upload it under <a href="#catalog">Assignment and micro-project list</a>.' : 'Ask the admin to add assignments under Assignment and micro-project list.'}</span>`}</div>
       <div id="asCrsBox" class="card stack" style="background:var(--accent-soft)" hidden><b>Courses students can choose from (any one)</b>
         <div class="stack" style="gap:6px">${K6S.courses.map(c => `<div><span class="chip ok">${esc(c.code)}</span> ${esc(c.name)}${safeUrl(c.link) ? ` · <a href="${esc(safeUrl(c.link))}" target="_blank" rel="noopener">open course</a>` : ''}</div>`).join('')}</div>
         <span class="small muted">When they submit, each student picks one of these; the marks go in that column of the K-6. To change the courses: <a href="#k6" data-k6courses>K-6 format › "Any one course" columns</a>.</span></div>
@@ -901,7 +902,7 @@ function renderNav() {
   }
   $('#side').innerHTML = `
     <div class="navgroup"><div class="lbl show">Program (branch)</div>${myPrograms().length === 1 ? `<div class="progsel" style="cursor:default">${esc(PROG)}</div>` : ''}<select id="progSel" class="progsel" aria-label="Program you are working on"${myPrograms().length === 1 ? ' hidden' : ''}>${myPrograms().map(p => `<option${p === PROG ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
-    <div class="navgroup"><div class="lbl">Teaching</div>${link('home', 'Dashboard') + link('assign', 'Allot activity') + link('groups', 'Groups') + link('students', 'Marksheets') + link('k6', 'K-6 format') + (ME.role === 'admin' ? link('users', 'Users') : '')}${link('catalog', ME.role === 'admin' ? 'Assignment & MP list' : 'Micro-Project List')}${link('profile', 'My profile')}</div>`;
+    <div class="navgroup"><div class="lbl">Teaching</div>${link('home', 'Dashboard') + link('assign', 'Allot activity') + link('groups', 'Groups') + link('students', 'Marksheets') + link('k6', 'K-6 format') + (ME.role === 'admin' ? link('users', 'Users') : '')}${link('catalog', 'Assignment & MP list')}${link('profile', 'My profile')}</div>`;
 }
 function setProgram(p) { PROG = p; store.set('program-' + ME.uid, p); groupsLoaded = false; GROUPS = []; if (/^(review|group|marksheet)-/.test((location.hash || '').slice(1))) location.hash = '#home'; else route(); }
 document.addEventListener('change', e => { if (e.target.id === 'progSel') setProgram(e.target.value); });
