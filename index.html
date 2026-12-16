@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MAN-SLA</title>
+<meta name="description" content="Management (315301) self-learning assessment (SLA): teachers allot micro-projects, assignments and online courses; students submit them; teachers evaluate. Data is kept in a Google Sheet.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='10' width='26' height='18' rx='3' fill='%230F766E'/%3E%3Cpath d='M12 10V7.5A2.5 2.5 0 0 1 14.5 5h3A2.5 2.5 0 0 1 20 7.5V10' fill='none' stroke='%230F766E' stroke-width='2.6'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="css/app.css?v=202612161200">
+<link rel="stylesheet" href="css/lms.css?v=202612161200">
+<link rel="stylesheet" href="css/theme.css?v=202612161200">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)} body{margin:0} img{max-width:100%}</style>
+</head>
+<body>
+<div class="boot" id="bootScreen"><span class="spinner"></span><span>Connecting…</span></div>
+
+<!-- Sign in / register -->
+<div class="auth" id="authScreen" hidden>
+  <div class="authcard">
+    <div class="authbrand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="10" width="26" height="18" rx="3" fill="var(--accent)"/><path d="M12 10V7.5A2.5 2.5 0 0 1 14.5 5h3A2.5 2.5 0 0 1 20 7.5V10" fill="none" stroke="var(--accent)" stroke-width="2.6"/><rect x="3" y="16" width="26" height="2.4" fill="var(--on-accent)" opacity=".55"/><rect x="13.5" y="14.5" width="5" height="5" rx="1.2" fill="var(--on-accent)"/></svg>
+      <div><b>MAN-SLA</b><span id="instName">Management (315301) · Self Learning Assessment</span></div>
+    </div>
+    <div class="demo-banner" id="demoBanner" hidden>
+      <b>Demo mode.</b> The Google Sheet server is not connected yet (config.js), so accounts and submissions are stored only in this browser. Try a sample account (password <span class="mono">demo1234</span>):
+      <div class="row" id="demoAccounts"></div>
+    </div>
+    <div class="tabs" role="tablist"><button type="button" role="tab" data-authtab="in" class="on">Sign in</button><button type="button" role="tab" data-authtab="up">Register</button></div>
+    <form id="signinForm" class="stack" novalidate>
+      <label class="f">Email<input type="email" id="inEmail" autocomplete="username" required></label>
+      <label class="f">Password<input type="password" id="inPw" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit" id="inBtn">Sign in</button>
+      <button class="linkbtn" type="button" id="forgotBtn">Forgot password?</button>
+      <p class="small muted">Teachers and the admin sign in here with their email and password too.</p>
+    </form>
+    <form id="signupForm" class="stack" novalidate hidden>
+      <label class="f"><span class="req">Full name</span><input type="text" id="upName" autocomplete="name" required></label>
+      <label class="f"><span class="req">Email</span><input type="email" id="upEmail" autocomplete="username" required></label>
+      <label class="f"><span class="req">Password (at least 6 characters)</span><input type="password" id="upPw" autocomplete="new-password" required minlength="6"></label>
+      <div class="grid2"><label class="f"><span class="req">Roll number</span><input type="text" id="upRoll" required placeholder="e.g. 21" maxlength="20"></label><label class="f"><span class="req">Enrolment No.</span><input type="text" id="upEnrol" required inputmode="numeric" placeholder="e.g. 2400123456" maxlength="20"></label></div>
+      <div data-batchfor="up"></div>
+      <button class="btn primary" type="submit" id="upBtn">Create account</button>
+      <p class="small muted">New accounts start as students.</p>
+    </form>
+    <form id="profileForm" class="stack" novalidate hidden>
+      <p>Finish setting up your account.</p>
+      <label class="f"><span class="req">Full name</span><input type="text" id="pfName" required></label>
+      <div class="grid2"><label class="f"><span class="req">Roll number</span><input type="text" id="pfRoll" required maxlength="20"></label><label class="f"><span class="req">Enrolment No.</span><input type="text" id="pfEnrol" required inputmode="numeric" maxlength="20"></label></div>
+      <div data-batchfor="pf"></div>
+      <button class="btn primary" type="submit">Save and continue</button>
+      <button class="linkbtn" type="button" data-signout>Sign out</button>
+    </form>
+    <div class="verdict bad" id="authErr" hidden></div>
+    <div class="verdict ok" id="authOk" hidden></div>
+  </div>
+</div>
+
+<!-- App -->
+<div id="appScreen" hidden>
+<header class="topbar">
+  <button class="btn sm menu-btn" id="menuBtn" aria-label="Open the menu" aria-expanded="false">Menu</button>
+  <a class="brand" href="#home">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="10" width="26" height="18" rx="3" fill="var(--accent)"/><path d="M12 10V7.5A2.5 2.5 0 0 1 14.5 5h3A2.5 2.5 0 0 1 20 7.5V10" fill="none" stroke="var(--accent)" stroke-width="2.6"/><rect x="3" y="16" width="26" height="2.4" fill="var(--on-accent)" opacity=".55"/><rect x="13.5" y="14.5" width="5" height="5" rx="1.2" fill="var(--on-accent)"/></svg>
+    <span class="stack" style="gap:0"><b>MAN-SLA</b><small id="topSub">Management (315301) · Self-learning (SLA)</small></span>
+  </a>
+  <span class="spacer"></span>
+  <a class="who" href="#profile" id="who"></a>
+  <button class="btn primary sm" id="tutorBtn">AI tutor</button>
+  <button class="btn sm" data-signout>Sign out</button>
+</header>
+<div class="demo-strip" id="demoStrip" hidden>Demo mode: data is saved only in this browser. Put your Google Apps Script web app link in <span class="mono">config.js</span> to share it between teachers and students.</div>
+<div class="shell">
+  <nav class="side" id="side" aria-label="Main menu"></nav>
+  <div class="scrim" id="scrim"></div>
+  <main id="view"></main>
+</div>
+</div>
+
+<aside class="tutor" id="tutor" hidden aria-label="AI tutor">
+  <header><b>AI tutor</b><span class="chip key">Claude</span><span class="spacer" style="flex:1"></span><button class="btn sm ghost" id="tutorClear">New chat</button><button class="btn sm" id="tutorClose" aria-label="Close tutor">Close</button></header>
+  <div class="ctx" id="tutorCtx">Context: Course overview</div>
+  <div class="msgs" id="tutorMsgs"></div>
+  <form id="tutorForm"><textarea id="tutorInput" placeholder="Ask about this topic, or paste your answer for feedback…"></textarea><div class="stack" style="gap:6px"><button class="btn primary" id="tutorSend" type="submit">Send</button><button class="btn sm" id="tutorStop" type="button" hidden>Stop</button></div></form>
+</aside>
+<div class="toast" id="toast" hidden></div>
+
+<script src="config.js?v=202612161200"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="js/labs.js?v=202612161200"></script>
+<script src="js/course.js?v=202612161200"></script>
+<script src="js/k6.js?v=202612161200"></script>
+<script src="js/lms.js?v=202612161200"></script>
+</body>
+</html>
