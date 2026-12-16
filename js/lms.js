@@ -8,6 +8,14 @@ const SHEET_OK = /^https:\/\/script\.google\.com\//.test(API_URL) || /^\/[\w/-]*
 const ADMIN_EMAILS = ["admin@demo.man"]; /* demo mode only; with the Google Sheet, admins are listed in its Settings tab */
 const ROLES = ['student', 'teacher', 'admin'];
 const isStaff = u => u && (u.role === 'teacher' || u.role === 'admin');
+/* program (branch): Management (315301) is taught to these programs. Change the list in config.js (programs). */
+const PROGRAMS = (Array.isArray(CFG.programs) && CFG.programs.length ? CFG.programs : ['Computer Engineering', 'Civil Engineering', 'Electronics Engineering']).map(p => String(p).trim()).filter(Boolean);
+const programField = (id, value = '', must = true) => `<label class="f"><span${must ? ' class="req"' : ''}>Program (branch)</span><select id="${id}Prog"><option value="">Choose your program</option>${PROGRAMS.map(p => `<option${p === value ? ' selected' : ''}>${esc(p)}</option>`).join('')}${value && !PROGRAMS.includes(value) ? `<option selected>${esc(value)}</option>` : ''}</select></label>`;
+const programValue = id => $('#' + id + 'Prog')?.value || '';
+/* the program a teacher is working on (chosen in the menu); students always work in their own program */
+let PROG = '';
+const curProg = () => isStaff(ME) ? PROG : (ME?.program || '');
+const inProg = x => !x.program || x.program === curProg();
 /* batch: chosen from this list, or typed under Other */
 const BATCHES = ['Batch-A', 'Batch-B', 'Batch-C'];
 const batchText = b => /^batch/i.test(b || '') ? b : 'Batch ' + b;
@@ -18,7 +26,7 @@ const batchField = (id, value = '', must = true) => {
 /* the chosen batch; null when Other is chosen but nothing is typed */
 const batchValue = id => { const v = $('#' + id + 'Batch').value; if (v !== 'other') return v; const t = $('#' + id + 'BatchOther input').value.trim(); return t ? BATCHES.find(b => b.toLowerCase() === t.toLowerCase()) || t : null; };
 /* students must give all three; returns the message for the first one missing */
-const missingDetail = p => !p.roll ? 'Enter your roll number.' : !p.enrol ? 'Enter your enrolment number.' : p.batch === null ? 'Type your batch name.' : !p.batch ? 'Choose your batch.' : '';
+const missingDetail = p => !p.program ? 'Choose your program (branch).' : !p.roll ? 'Enter your roll number.' : !p.enrol ? 'Enter your enrolment number.' : p.batch === null ? 'Type your batch name.' : !p.batch ? 'Choose your batch.' : '';
 document.addEventListener('change', e => { const id = e.target.dataset?.batchsel; if (!id) return; const o = $('#' + id + 'BatchOther'); o.hidden = e.target.value !== 'other'; if (!o.hidden) o.querySelector('input').focus(); });
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const byRoll = (a, b) => String(a.batch || '').localeCompare(String(b.batch || '')) || String(a.roll || '').localeCompare(String(b.roll || ''), undefined, {numeric: true}) || String(a.name || '').localeCompare(String(b.name || ''));
@@ -50,14 +58,14 @@ const Demo = {
     this.d = this.read();
     if (!this.d) {
       const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), now = Date.now();
-      const mk = async (uid, name, email, role, roll, batch) => ({uid, name, email, role, roll, batch, createdAt: now, pw: await pwHash(email, 'demo1234')});
+      const mk = async (uid, name, email, role, roll, batch, program = '') => ({uid, name, email, role, roll, batch, program, createdAt: now, pw: await pwHash(email, 'demo1234')});
       const users = [
         await mk('admin1', 'Admin (HOD)', 'admin@demo.man', 'admin', '', ''),
         await mk('teach1', 'Prof. S. Kulkarni', 'teacher@demo.man', 'teacher', '', ''),
-        await mk('stu1', 'Aarav Shinde', 'aarav@demo.man', 'student', '01', 'Batch-A'),
-        await mk('stu2', 'Sneha Pawar', 'sneha@demo.man', 'student', '02', 'Batch-A'),
-        await mk('stu3', 'Omkar Jadhav', 'omkar@demo.man', 'student', '03', 'Batch-B')];
-      const T = {createdBy: 'teach1', createdByName: 'Prof. S. Kulkarni'};
+        await mk('stu1', 'Aarav Shinde', 'aarav@demo.man', 'student', '01', 'Batch-A', 'Computer Engineering'),
+        await mk('stu2', 'Sneha Pawar', 'sneha@demo.man', 'student', '02', 'Batch-A', 'Computer Engineering'),
+        await mk('stu3', 'Omkar Jadhav', 'omkar@demo.man', 'student', '01', 'Batch-A', 'Civil Engineering')];
+      const T = {createdBy: 'teach1', createdByName: 'Prof. S. Kulkarni', program: 'Computer Engineering'};
       const a1 = ASG_LIST[0], a2 = ASG_LIST[1];
       const A = [
         {id: 'demoA1', kind: 'assignment', taskId: 'custom', catalogId: 'asg-1', title: a1.title, instructions: a1.d, co: a1.co, due: day(5), maxMarks: 15, group: false, target: {type: 'all'}, ...T, createdAt: now - 4e5},
@@ -75,8 +83,8 @@ const Demo = {
   seedGroups() {
     const now = Date.now(), U = this.d.users; const info = ids => ids.filter(id => U[id]).map(id => ({uid: id, name: U[id].name, roll: U[id].roll || ''}));
     this.d.groups = {
-      demoG1: {id: 'demoG1', name: 'Group A1 – Planners', batch: 'Batch-A', members: ['stu1', 'stu2'], memberInfo: info(['stu1', 'stu2']), mp: 'mp-06', mpTitle: '', guide: 'teach1', guideName: 'Prof. S. Kulkarni', createdAt: now},
-      demoG2: {id: 'demoG2', name: 'Group B1 – Kaizen Crew', batch: 'Batch-B', members: ['stu3'], memberInfo: info(['stu3']), mp: 'mp-08', mpTitle: '', guide: 'teach1', guideName: 'Prof. S. Kulkarni', createdAt: now}};
+      demoG1: {id: 'demoG1', name: 'Group A1 – Planners', program: 'Computer Engineering', batch: 'Batch-A', members: ['stu1', 'stu2'], memberInfo: info(['stu1', 'stu2']), mp: 'mp-06', mpTitle: '', guide: 'teach1', guideName: 'Prof. S. Kulkarni', createdAt: now},
+      demoG2: {id: 'demoG2', name: 'Group C1 – Kaizen Crew', program: 'Civil Engineering', batch: 'Batch-A', members: ['stu3'], memberInfo: info(['stu3']), mp: 'mp-08', mpTitle: '', guide: 'teach1', guideName: 'Prof. S. Kulkarni', createdAt: now}};
   },
   pub(u) { if (!u) return null; const {pw, ...rest} = u; return rest; },
   onAuth(cb) { this.cb = cb; cb(this.pub(this.d.users[this.uid])); },
@@ -86,10 +94,10 @@ const Demo = {
     if (!u && Object.values(this.d.removed || {}).some(r => r.email.toLowerCase() === email.toLowerCase())) throw {code: 'app/removed'};
     if (!u || u.pw !== await pwHash(email, pw)) throw {code: 'auth/invalid-credential'}; this.setSession(u.uid);
   },
-  async signUp({name, email, password, roll, enrol, batch}) {
+  async signUp({name, email, password, roll, enrol, batch, program}) {
     if (!/^\S+@\S+\.\S+$/.test(email)) throw {code: 'auth/invalid-email'}; if (password.length < 6) throw {code: 'auth/weak-password'};
     if (Object.values(this.d.users).some(x => x.email.toLowerCase() === email.toLowerCase())) throw {code: 'auth/email-already-in-use'};
-    const uid = 'u' + rid(); this.d.users[uid] = {uid, name, email, role: ADMIN_EMAILS.includes(email.toLowerCase()) ? 'admin' : 'student', roll, enrol, batch, createdAt: Date.now(), pw: await pwHash(email, password)}; this.write(); this.setSession(uid);
+    const uid = 'u' + rid(); this.d.users[uid] = {uid, name, email, role: ADMIN_EMAILS.includes(email.toLowerCase()) ? 'admin' : 'student', roll, enrol, batch, program, createdAt: Date.now(), pw: await pwHash(email, password)}; this.write(); this.setSession(uid);
   },
   async completeProfile() {},
   async signOut() { this.setSession(null); },
@@ -209,6 +217,16 @@ const Sheet = {
 
 const API = SHEET_OK ? Sheet : Demo;
 let ME = null;
+/* Program scope. A teacher works on one program at a time: students, groups, activities and submissions of the
+   other programs are left out everywhere, and new activities and groups belong to the chosen program.
+   Students see only the activities of their own program. RAW keeps the unscoped calls (Users page, the shared list). */
+const RAW = Object.fromEntries(['listUsers', 'listGroups', 'listAssignments', 'listSubmissions', 'createAssignment', 'saveGroup'].map(k => [k, API[k].bind(API)]));
+API.listUsers = async () => { const u = await RAW.listUsers(); return isStaff(ME) ? u.filter(x => x.role !== 'student' || x.program === PROG) : u; };
+API.listGroups = async () => (await RAW.listGroups()).filter(inProg);
+API.listAssignments = async () => (await RAW.listAssignments()).filter(inProg);
+API.listSubmissions = async (f = {}) => (await RAW.listSubmissions(f)).filter(inProg);
+API.createAssignment = data => RAW.createAssignment({...data, program: PROG});
+API.saveGroup = (id, data) => RAW.saveGroup(id, {...data, program: data.program || PROG});
 
 /* ---------- helpers on assignments ---------- */
 const CATALOG = [...TASKS.map(t => ({id: t.id, label: (t.kind === 'Assignment' ? 'A' + t.num : t.kind === 'Micro project' ? 'MP' + t.num : 'Other') + ' · ' + t.nav, title: t.title, task: t.task, co: t.co, group: t.kind === 'Micro project', marks: t.kind === 'Micro project' ? 25 : 10})),
@@ -450,7 +468,7 @@ async function workView(main, id) {
     try {
       const now = (await mySubMap([a]))[a.id]; // someone in the group may have submitted meanwhile
       if (now && now.status !== 'returned') { toast(a.group ? 'Your group has already submitted this.' : 'Already submitted.'); return route(); }
-      const common = {...d, assignmentId: id, kind: K, status: 'submitted', submittedAt: Date.now()};
+      const common = {...d, assignmentId: id, kind: K, status: 'submitted', submittedAt: Date.now(), program: a.program || ME.program || ''};
       if (a.group) await API.saveSubmission(id + '_' + g.id, {...common, groupId: g.id, groupName: g.name, batch: g.batch || '', members: g.members, submittedBy: ME.uid, submittedByName: ME.name || ME.email});
       else await API.saveSubmission(id + '_' + ME.uid, {...common, studentId: ME.uid, studentName: ME.name || '', roll: ME.roll || '', batch: ME.batch || ''});
       try { localStorage.removeItem('man:' + dkey); } catch {}
@@ -472,7 +490,7 @@ async function teacherHome(main) {
   const pending = subs.filter(s => s.status === 'submitted');
   const mineOnly = store.get('mineOnly', false); const list = mineOnly ? as.filter(a => a.createdBy === ME.uid) : as;
   main.innerHTML = `<div class="wrap">
-    <header class="vhead"><div class="eyebrow"><span>Teaching</span>${roleChip(ME.role)}</div><h1>Teacher dashboard</h1><p class="lede hint">Allot micro-projects to groups, and assignments and online courses to students, each with a deadline. Evaluate submissions, then print marksheets.</p>
+    <header class="vhead"><div class="eyebrow"><span>Teaching</span>${roleChip(ME.role)}</div><h1>Teacher dashboard <span class="chip ok" style="vertical-align:middle;font-size:.5em">${esc(PROG)}</span></h1><p class="lede hint">Allot micro-projects to groups, and assignments and online courses to students, each with a deadline. Evaluate submissions, then print marksheets.</p>
       <div class="row"><a class="btn primary" href="#assign">+ Allot an activity</a></div></header>
     <div class="stats"><div class="stat"><b>${as.length}</b><span>Activities allotted</span></div><div class="stat${pending.length ? ' warn' : ''}"><b>${pending.length}</b><span>Waiting for evaluation</span></div><div class="stat"><b>${GROUPS.length}</b><span>Groups</span></div><div class="stat"><b>${studs.length}</b><span>Students</span></div></div>
     ${sec('Evaluate', 'Waiting for evaluation', pending.length ? `<div class="tw"><table class="t"><thead><tr><th>Student / group</th><th>Activity</th><th>Submitted</th><th></th></tr></thead><tbody>${pending.sort((x, y) => x.submittedAt - y.submittedAt).map(s => { const a = as.find(x => x.id === s.assignmentId); return a ? `<tr><td>${s.groupId ? `<span class="chip">Group</span> ${esc(s.groupName || '')}` : esc(s.roll ? s.roll + ' · ' : '') + esc(s.studentName || '')}<br><span class="small muted">${esc(s.batch || '')}</span></td><td>${kindChip(a)} ${esc(a.title)}</td><td class="small">${esc(fmtTime(s.submittedAt))}${isLate(a, s) ? ' <span class="chip bad">Late</span>' : ''}</td><td><div class="row" style="flex-wrap:nowrap"><a class="btn sm primary" href="#review-${esc(a.id)}" data-pick="${esc(s.groupId || s.studentId)}">Evaluate</a><button class="btn sm del" data-delsub="${esc(s.id)}">Delete</button></div></td></tr>` : ''; }).join('')}</tbody></table></div>` : '<div class="empty">Nothing waiting. New submissions appear here.</div>')}
@@ -747,31 +765,33 @@ async function studentsView(main) {
   $('#stClassPdf').onclick = () => marksheetPDF('class', list, 'download', D);
   $('#stAllPrint').onclick = () => marksheetPDF('student', list, 'print', D);
   $$('[data-print]').forEach(b => b.onclick = () => marksheetPDF('student', [list.find(u => u.uid === b.dataset.print)], 'print', D));
-  $('#stCsv').onclick = () => { const acts = D.as.filter(a => list.some(u => targets(a, u))); csvDownload('man-sla-marksheet' + (fb ? '-' + fb : '') + '.csv', [['Roll', 'Enrolment No.', 'Name', 'Email', 'Batch', 'Group', ...acts.map(a => '[' + KINDS[kindOf(a)].label + '] ' + a.title + ' (/' + a.maxMarks + ')'), `Micro-project (${SCHEME.microproject})`, `Assignments (${SCHEME.assignment})`, `Course (${SCHEME.course})`, `Total (${SCHEME_TOTAL})`, `Final (${FINAL_OUT_OF})`],
+  $('#stCsv').onclick = () => { const acts = D.as.filter(a => list.some(u => targets(a, u))); csvDownload('man-sla-marksheet-' + k6ProgName(PROG).replace(/\W+/g, '') + (fb ? '-' + fb : '') + '.csv', [['Roll', 'Enrolment No.', 'Name', 'Email', 'Batch', 'Group', ...acts.map(a => '[' + KINDS[kindOf(a)].label + '] ' + a.title + ' (/' + a.maxMarks + ')'), `Micro-project (${SCHEME.microproject})`, `Assignments (${SCHEME.assignment})`, `Course (${SCHEME.course})`, `Total (${SCHEME_TOTAL})`, `Final (${FINAL_OUT_OF})`],
     ...rows.map(({u, M}) => [u.roll, u.enrol || '', u.name, u.email, u.batch, M.g?.name || '', ...acts.map(a => { const i = M.items.find(x => x.a.id === a.id); return !i ? 'NA' : i.graded ? i.marks : i.s ? i.s.status : 'not submitted'; }), M.conv.microproject, M.conv.assignment, M.conv.course, M.conv.total, M.conv.final])]); };
 }
 
 /* Admin: users and roles */
 async function usersView(main) {
   loading(main, 'users');
-  const [all, removed, subs] = await Promise.all([API.listUsers(), API.listRemoved().catch(() => []), API.listSubmissions().catch(() => [])]);
+  const [all, removed, subs] = await Promise.all([RAW.listUsers(), API.listRemoved().catch(() => []), RAW.listSubmissions().catch(() => [])]);
   const users = all.sort((a, b) => ROLES.indexOf(b.role) - ROLES.indexOf(a.role) || String(a.batch).localeCompare(String(b.batch)) || String(a.roll).localeCompare(String(b.roll), undefined, {numeric: true}) || String(a.name).localeCompare(String(b.name)));
   const batches = [...new Set(users.map(u => (u.batch || '').trim()).filter(Boolean))].sort();
-  const f = store.get('usersFilter', {role: '', batch: ''});
-  const shown = users.filter(u => (!f.role || u.role === f.role) && (!f.batch || (u.batch || '').trim() === f.batch));
+  const f = store.get('usersFilter', {role: '', batch: '', program: ''});
+  const shown = users.filter(u => (!f.role || u.role === f.role) && (!f.batch || (u.batch || '').trim() === f.batch) && (!f.program || (f.program === '-' ? !u.program : u.program === f.program)));
   const subCount = uid => subs.filter(s => s.studentId === uid).length;
   const sel = new Set();
   main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Administration</span>${roleChip('admin')}</div><h1>Users and roles</h1><p class="lede">Everyone registers as a student. Give teachers the <b>teacher</b> role here, and remove accounts that should no longer use the app, such as students who have left or a batch that has finished the course.</p></header>
     <div class="row"><label class="f" style="flex-direction:row;align-items:center;gap:8px">Role<select id="ufRole"><option value="">All roles</option>${ROLES.map(r => `<option${r === f.role ? ' selected' : ''}>${r}</option>`).join('')}</select></label>
+      <label class="f" style="flex-direction:row;align-items:center;gap:8px">Program<select id="ufProg"><option value="">All programs</option>${PROGRAMS.map(p => `<option${p === f.program ? ' selected' : ''}>${esc(p)}</option>`).join('')}<option value="-"${f.program === '-' ? ' selected' : ''}>Not chosen</option></select></label>
       <label class="f" style="flex-direction:row;align-items:center;gap:8px">Batch<select id="ufBatch"><option value="">All batches</option>${batches.map(b => `<option${b === f.batch ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
       <span class="spacer" style="flex:1"></span><button class="btn" id="uRemoveSel" disabled>Remove selected</button></div>
     <div id="uConfirm" hidden></div>
-    <div class="tw"><table class="t"><thead><tr><th><input type="checkbox" id="uAll" aria-label="Select all shown users"></th><th>Name</th><th>Email</th><th>Roll</th><th>Enrolment No.</th><th>Batch</th><th class="num">Submissions</th><th>Role</th><th></th></tr></thead><tbody>${shown.map(u => { const me = u.uid === ME.uid; return `<tr><td>${me ? '' : `<input type="checkbox" data-sel="${esc(u.uid)}" aria-label="Select ${esc(u.name || u.email || '')}">`}</td><td>${esc(u.name || '')}</td><td class="small">${esc(u.email || '')}</td><td class="mono">${esc(u.roll || '')}</td><td class="mono">${esc(u.enrol || '')}</td><td>${esc(u.batch || '')}</td><td class="num">${subCount(u.uid) || ''}</td><td>${me ? roleChip(u.role) + ' <span class="small muted">(you)</span>' : `<select data-role="${esc(u.uid)}" aria-label="Role for ${esc(u.name || '')}">${ROLES.map(r => `<option${r === u.role ? ' selected' : ''}>${r}</option>`).join('')}</select>`}</td><td>${me ? '' : `<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm ghost" data-setpw="${esc(u.uid)}">Set password</button><button class="btn sm ghost" data-remove="${esc(u.uid)}">Remove</button></div>`}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No users match this filter.</td></tr>'}</tbody></table></div>
+    <div class="tw"><table class="t"><thead><tr><th><input type="checkbox" id="uAll" aria-label="Select all shown users"></th><th>Name</th><th>Email</th><th>Roll</th><th>Enrolment No.</th><th>Program</th><th>Batch</th><th class="num">Submissions</th><th>Role</th><th></th></tr></thead><tbody>${shown.map(u => { const me = u.uid === ME.uid; return `<tr><td>${me ? '' : `<input type="checkbox" data-sel="${esc(u.uid)}" aria-label="Select ${esc(u.name || u.email || '')}">`}</td><td>${esc(u.name || '')}</td><td class="small">${esc(u.email || '')}</td><td class="mono">${esc(u.roll || '')}</td><td class="mono">${esc(u.enrol || '')}</td><td>${u.role === 'student' ? `<select data-uprog="${esc(u.uid)}" aria-label="${esc('Program of ' + (u.name || u.email || ''))}"><option value="">Not chosen</option>${PROGRAMS.map(p => `<option${p === u.program ? ' selected' : ''}>${esc(p)}</option>`).join('')}${u.program && !PROGRAMS.includes(u.program) ? `<option selected>${esc(u.program)}</option>` : ''}</select>` : `<span class="small muted">${esc(u.program || '')}</span>`}</td><td>${esc(u.batch || '')}</td><td class="num">${subCount(u.uid) || ''}</td><td>${me ? roleChip(u.role) + ' <span class="small muted">(you)</span>' : `<select data-role="${esc(u.uid)}" aria-label="Role for ${esc(u.name || '')}">${ROLES.map(r => `<option${r === u.role ? ' selected' : ''}>${r}</option>`).join('')}</select>`}</td><td>${me ? '' : `<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm ghost" data-setpw="${esc(u.uid)}">Set password</button><button class="btn sm ghost" data-remove="${esc(u.uid)}">Remove</button></div>`}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No users match this filter.</td></tr>'}</tbody></table></div>
     ${sec('Removed', 'Removed accounts', removed.length ? `<p class="small muted">These people are blocked from the app. Their profile, submissions and marks were deleted. <b>Remove permanently</b> also erases their name and details from this list; they stay blocked and cannot be allowed back.</p>
       <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Email</th><th>Roll</th><th>Batch</th><th>Removed</th><th></th></tr></thead><tbody>${removed.map(r => `<tr><td>${esc(r.name || '')}</td><td class="small">${esc(r.email || '')}</td><td class="mono">${esc(r.roll || '')}</td><td>${esc(r.batch || '')}</td><td class="small">${esc(fmtTime(r.removedAt))}</td><td><div class="row"><span class="btnpair"><button class="btn sm" data-restore="${esc(r.uid)}">Allow back</button><button class="btn sm del" data-erase="${esc(r.uid)}">Remove permanently</button></span></div></td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty">No removed accounts.</div>')}</div>`;
   const setF = (k, v) => { f[k] = v; store.set('usersFilter', f); route(); };
-  $('#ufRole').onchange = e => setF('role', e.target.value); $('#ufBatch').onchange = e => setF('batch', e.target.value);
+  $('#ufRole').onchange = e => setF('role', e.target.value); $('#ufProg').onchange = e => setF('program', e.target.value);
+  $$('[data-uprog]').forEach(s => s.onchange = async () => { s.disabled = true; try { await API.updateUser(s.dataset.uprog, {program: s.value}); toast('Program changed to ' + (s.value || 'none') + '.'); } catch (e) { toast(errMsg(e)); route(); } s.disabled = false; }); $('#ufBatch').onchange = e => setF('batch', e.target.value);
   const syncSel = () => { const b = $('#uRemoveSel'); b.disabled = !sel.size; b.textContent = sel.size ? `Remove selected (${sel.size})` : 'Remove selected'; };
   $$('[data-sel]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); syncSel(); });
   $('#uAll').onchange = e => { $$('[data-sel]').forEach(c => { c.checked = e.target.checked; c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); }); syncSel(); };
@@ -808,7 +828,7 @@ async function profileView(main) {
   main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Account</span>${roleChip(ME.role)}</div><h1>My profile</h1><p class="lede">${esc(ME.email || '')}</p></header>
     <form class="card stack" id="pfEdit" novalidate><label class="f">Full name<input type="text" id="peName" value="${esc(ME.name || '')}"></label>
     <div class="grid2"><label class="f"><span${star}>Roll number</span><input type="text" id="peRoll" maxlength="20" value="${esc(ME.roll || '')}"></label><label class="f"><span${star}>Enrolment No.</span><input type="text" id="peEnrol" inputmode="numeric" maxlength="20" value="${esc(ME.enrol || '')}"></label></div>
-    ${batchField('pe', ME.batch, must)}
+    ${!ME.program && must ? '<div class="verdict idle">Choose your program (branch) and save. Your activities appear after that.</div>' : ''}${programField('pe', ME.program, must)}${batchField('pe', ME.batch, must)}
     <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-signout>Sign out</button></div></form>
     <form class="card stack" id="pwEdit" novalidate><h2>Change password</h2>
     <div class="grid3"><label class="f">Present password<input type="password" id="pwOld" autocomplete="current-password"></label><label class="f">New password<input type="password" id="pwNew" autocomplete="new-password" minlength="6"></label><label class="f">New password again<input type="password" id="pwNew2" autocomplete="new-password"></label></div>
@@ -818,7 +838,7 @@ async function profileView(main) {
     if (!o) return toast('Type your present password.'); if (n.length < 6) return toast('Use a new password of at least 6 characters.'); if (n !== $('#pwNew2').value) return toast('The two new passwords are not the same.');
     try { await API.changePassword(o, n); e.target.reset(); toast('Password changed.'); } catch (er) { toast(errMsg(er)); }
   });
-  $('#pfEdit').addEventListener('submit', async e => { e.preventDefault(); const p = {name: $('#peName').value.trim(), roll: $('#peRoll').value.trim(), enrol: $('#peEnrol').value.trim(), batch: batchValue('pe')}; if (!p.name) return toast('Enter your name.'); const miss = must ? missingDetail(p) : p.batch === null ? 'Type your batch name.' : ''; if (miss) return toast(miss); try { await API.updateUser(ME.uid, p); Object.assign(ME, p); paintUser(); toast('Profile saved.'); } catch (er) { toast(errMsg(er)); } });
+  $('#pfEdit').addEventListener('submit', async e => { e.preventDefault(); const p = {name: $('#peName').value.trim(), roll: $('#peRoll').value.trim(), enrol: $('#peEnrol').value.trim(), batch: batchValue('pe'), program: programValue('pe')}; if (!p.name) return toast('Enter your name.'); const miss = must ? missingDetail(p) : p.batch === null ? 'Type your batch name.' : ''; if (miss) return toast(miss); try { const moved = p.program !== (ME.program || ''); await API.updateUser(ME.uid, p); Object.assign(ME, p); paintUser(); toast('Profile saved.'); if (moved) { groupsLoaded = false; location.hash = '#home'; } } catch (er) { toast(errMsg(er)); } });
 }
 
 /* ---------- navigation ---------- */
@@ -835,7 +855,17 @@ function renderNav() {
     return;
   }
   $('#side').innerHTML = `
+    <div class="navgroup"><div class="lbl show">Program (branch)</div><select id="progSel" class="progsel" aria-label="Program you are working on">${PROGRAMS.map(p => `<option${p === PROG ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
     <div class="navgroup"><div class="lbl">Teaching</div>${link('home', 'Dashboard') + link('assign', 'Allot activity') + link('groups', 'Groups') + link('students', 'Marksheets') + link('k6', 'K-6 format') + (ME.role === 'admin' ? link('users', 'Users') : '')}${link('catalog', ME.role === 'admin' ? 'Assignment & MP list' : 'Micro-Project List')}${link('profile', 'My profile')}</div>`;
+}
+function setProgram(p) { PROG = p; store.set('program-' + ME.uid, p); groupsLoaded = false; GROUPS = []; if (/^(review|group|marksheet)-/.test((location.hash || '').slice(1))) location.hash = '#home'; else route(); }
+document.addEventListener('change', e => { if (e.target.id === 'progSel') setProgram(e.target.value); });
+/* first screen for a teacher who has not chosen a program yet */
+async function programPicker(main) {
+  main.innerHTML = `<div class="wrap"><header class="vhead"><div class="eyebrow"><span>Teaching</span>${roleChip(ME.role)}</div><h1>Choose the program</h1><p class="lede">Management (315301) is taught to ${PROGRAMS.length} programs. Choose one: the dashboard, groups, allotting, evaluation, marksheets and K-6 then show only the students of that program. You can switch at any time from the menu.</p></header>
+    <div class="grid3">${PROGRAMS.map(p => `<button class="card stack progpick" type="button" data-pickprog="${esc(p)}" style="text-align:left;cursor:pointer"><b>${esc(p)}</b><span class="small muted" data-progcount="${esc(p)}">&nbsp;</span></button>`).join('')}</div></div>`;
+  $$('[data-pickprog]').forEach(b => b.onclick = () => setProgram(b.dataset.pickprog));
+  try { const u = await RAW.listUsers(); $$('[data-progcount]').forEach(el => { const n = u.filter(x => x.role === 'student' && x.program === el.dataset.progcount).length; el.textContent = n + ' student' + (n === 1 ? '' : 's') + ' registered'; }); } catch {}
 }
 function closeMenu() { $('#side').classList.remove('open'); $('#scrim').classList.remove('open'); $('#menuBtn').setAttribute('aria-expanded', 'false'); }
 $('#menuBtn').onclick = () => { const o = !$('#side').classList.contains('open'); $('#side').classList.toggle('open', o); $('#scrim').classList.toggle('open', o); $('#menuBtn').setAttribute('aria-expanded', String(o)); };
@@ -875,6 +905,8 @@ async function route() {
   lastRoute = Date.now();
   if (!ME || ME.incomplete) return;
   const id = (location.hash || '#home').slice(1); const main = $('#view');
+  if (isStaff(ME)) { PROG = store.get('program-' + ME.uid, ''); if (!PROGRAMS.includes(PROG)) { PROG = ''; main.dataset.view = 'pick'; renderNav(); $('#progSel')?.closest('.navgroup')?.remove(); closeMenu(); return programPicker(main); } }
+  else if (!ME.program && id !== 'profile') { location.hash = '#profile'; return; }
   const sameView = main.dataset.view === id, sy = window.scrollY; main.dataset.view = id;
   try { if (!groupsLoaded) await refreshGroups(); if (!catalogLoaded) await refreshCatalog(); if (!isStaff(ME)) await refreshAccess(); } catch {}
   renderNav(); closeMenu();
@@ -920,21 +952,21 @@ function authTab(t) {
 }
 const authErr = e => { const el = $('#authErr'); el.textContent = errMsg(e); el.hidden = false; $('#authOk').hidden = true; };
 $$('[data-authtab]').forEach(b => b.onclick = () => authTab(b.dataset.authtab));
-$$('[data-batchfor]').forEach(d => { d.innerHTML = batchField(d.dataset.batchfor); });
+$$('[data-batchfor]').forEach(d => { d.innerHTML = programField(d.dataset.batchfor) + batchField(d.dataset.batchfor); });
 $('#signinForm').addEventListener('submit', async e => {
   e.preventDefault(); const email = $('#inEmail').value.trim(), pw = $('#inPw').value; if (!email || !pw) return authErr({message: 'Enter your email and password.'});
   const b = $('#inBtn'); b.disabled = true; b.textContent = 'Signing in…';
   try { await API.signIn(email, pw); } catch (er) { authErr(er); } finally { b.disabled = false; b.textContent = 'Sign in'; }
 });
 $('#signupForm').addEventListener('submit', async e => {
-  e.preventDefault(); const data = {name: $('#upName').value.trim(), email: $('#upEmail').value.trim(), password: $('#upPw').value, roll: $('#upRoll').value.trim(), enrol: $('#upEnrol').value.trim(), batch: batchValue('up')};
+  e.preventDefault(); const data = {name: $('#upName').value.trim(), email: $('#upEmail').value.trim(), password: $('#upPw').value, roll: $('#upRoll').value.trim(), enrol: $('#upEnrol').value.trim(), batch: batchValue('up'), program: programValue('up')};
   if (!data.name) return authErr({message: 'Enter your full name.'}); if (!data.email) return authErr({code: 'auth/invalid-email'}); if (data.password.length < 6) return authErr({code: 'auth/weak-password'}); const miss = missingDetail(data); if (miss) return authErr({message: miss});
   const b = $('#upBtn'); b.disabled = true; b.textContent = 'Creating account…';
   try { await API.signUp(data); } catch (er) { authErr(er); } finally { b.disabled = false; b.textContent = 'Create account'; }
 });
 $('#profileForm').addEventListener('submit', async e => {
   e.preventDefault(); const name = $('#pfName').value.trim(); if (!name) return authErr({message: 'Enter your full name.'});
-  const data = {name, roll: $('#pfRoll').value.trim(), enrol: $('#pfEnrol').value.trim(), batch: batchValue('pf')}, miss = missingDetail(data); if (miss) return authErr({message: miss});
+  const data = {name, roll: $('#pfRoll').value.trim(), enrol: $('#pfEnrol').value.trim(), batch: batchValue('pf'), program: programValue('pf')}, miss = missingDetail(data); if (miss) return authErr({message: miss});
   try { await API.completeProfile(data); } catch (er) { authErr(er); }
 });
 $('#forgotBtn').onclick = async () => {
@@ -945,7 +977,7 @@ function paintUser() { $('#who').innerHTML = `<span class="nm">${esc(ME.name || 
 
 let removedNotice = false;
 function onUser(u) {
-  ME = u; groupsLoaded = false; GROUPS = []; catalogLoaded = false; CATALOG_ITEMS = [];
+  ME = u; PROG = ''; groupsLoaded = false; GROUPS = []; catalogLoaded = false; CATALOG_ITEMS = [];
   if (u && u.removed) { ME = null; removedNotice = true; API.signOut(); return; }
   if (!u) { show('auth'); authTab('in'); if (removedNotice) { removedNotice = false; authErr({code: 'app/removed'}); } return; }
   if (u.incomplete) { show('auth'); authTab('profile'); return; }

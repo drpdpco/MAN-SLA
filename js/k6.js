@@ -45,9 +45,11 @@ function k6Rows(S, D, X, batch) {
     return {u, M, roll: u.roll || '', enrol: x.enrol || u.enrol || '', seat: x.seat || '', name: x.name || u.name || '', mp: C.microproject, asg: C.assignment, crs: C.course, code: k6CourseCode(S, M, x), total: C.total, final: C.final, pending, missing: k6Missing(M), hasCourse: M.crs.length > 0};
   }).sort(k6Order);
 }
+const k6ProgName = p => String(p || '').replace(/\s*Engineering$/i, ' Engg.');
 async function k6Load() {
   const [D, s, x] = await Promise.all([loadMarkData(), API.getSetting('k6').catch(() => null), API.getSetting('k6students').catch(() => null)]);
-  return {D, S: k6Settings(s), X: x?.students || {}};
+  const S = k6Settings(s); S.program = s?.programNames?.[PROG] || k6ProgName(PROG); /* each program keeps its own heading */
+  return {D, S, X: x?.students || {}};
 }
 
 /* ---------- K-6 page ---------- */
@@ -85,7 +87,7 @@ async function k6View(main) {
       ${sec('Sheet details', 'Heading and course list of the K-6', `<form class="card stack" id="k6Form" novalidate>
         <label class="f">Institute code and name<input id="k6Inst" value="${esc(S.institute)}"></label>
         <div class="grid3"><label class="f">Academic year<input id="k6Year" value="${esc(S.year)}"></label><label class="f">Semester<input id="k6Sem" value="${esc(S.semester)}"></label><label class="f">Exam<input id="k6Exam" value="${esc(S.exam)}"></label></div>
-        <div class="grid3"><label class="f">Program<input id="k6Prog" value="${esc(S.program)}"></label><label class="f">Course and code<input id="k6Course" value="${esc(S.course)}"></label><label class="f">Minimum marks (out of ${FINAL_OUT_OF})<input type="number" id="k6Min" min="0" max="${FINAL_OUT_OF}" value="${esc(String(S.minMarks))}"></label></div>
+        <div class="grid3"><label class="f">Program (for ${esc(PROG)})<input id="k6Prog" value="${esc(S.program)}"></label><label class="f">Course and code<input id="k6Course" value="${esc(S.course)}"></label><label class="f">Minimum marks (out of ${FINAL_OUT_OF})<input type="number" id="k6Min" min="0" max="${FINAL_OUT_OF}" value="${esc(String(S.minMarks))}"></label></div>
         <label class="f">Faculty name (printed above "Name &amp; Sign of Faculty")<input id="k6Fac" value="${esc(S.faculty || '')}" placeholder="${esc(ME.name || '')}"></label>
         <b>"Any one course" columns</b><span class="small muted">Students choose one of these when they submit their online course, and the marks go in that column.</span>
         ${S.courses.map((c, i) => `<div class="grid3"><label class="f">Column<input value="${esc(c.code)}" data-cc="${i}" maxlength="12"></label><label class="f">Course name<input value="${esc(c.name)}" data-cn="${i}" placeholder="e.g. Cyber security basics"></label><label class="f">Course link<input type="url" value="${esc(c.link)}" data-cl="${i}" placeholder="https://"></label></div>`).join('')}
@@ -113,8 +115,8 @@ async function k6View(main) {
       const courses = S.courses.map((c, i) => ({code: $(`[data-cc="${i}"]`).value.trim() || c.code, name: $(`[data-cn="${i}"]`).value.trim(), link: $(`[data-cl="${i}"]`).value.trim()}));
       const bad = courses.find(c => c.link && !safeUrl(c.link)); if (bad) { err.textContent = 'This link does not start with https:// : ' + bad.link; err.hidden = false; return; }
       const min = +$('#k6Min').value; if (!(min >= 0 && min <= FINAL_OUT_OF)) { err.textContent = `Minimum marks must be between 0 and ${FINAL_OUT_OF}.`; err.hidden = false; return; }
-      const data = {institute: $('#k6Inst').value.trim(), year: $('#k6Year').value.trim(), semester: $('#k6Sem').value.trim(), exam: $('#k6Exam').value.trim(), program: $('#k6Prog').value.trim(), course: $('#k6Course').value.trim(), minMarks: min, faculty: $('#k6Fac').value.trim(), courses};
-      try { await API.saveSetting('k6', data); S = k6Settings({...S, ...data}); toast('Sheet details saved.'); render(); } catch (er) { err.textContent = errMsg(er); err.hidden = false; }
+      const data = {institute: $('#k6Inst').value.trim(), year: $('#k6Year').value.trim(), semester: $('#k6Sem').value.trim(), exam: $('#k6Exam').value.trim(), programNames: {[PROG]: $('#k6Prog').value.trim()}, course: $('#k6Course').value.trim(), minMarks: min, faculty: $('#k6Fac').value.trim(), courses};
+      try { await API.saveSetting('k6', data); S = {...k6Settings({...S, ...data}), program: data.programNames[PROG] || k6ProgName(PROG)}; toast('Sheet details saved.'); render(); } catch (er) { err.textContent = errMsg(er); err.hidden = false; }
     });
   };
   render();
@@ -183,7 +185,7 @@ async function k6PDF(mode, S, rows, batch, note) {
     doc.line(40, y, 110, y); T('Name & Sign of Faculty', 75, y + 5, 10.5, true);
     doc.line(W - 70, y, W - 20, y); T('IMC', W - 45, y + 5, 10.5, true);
     const pages = doc.getNumberOfPages(); for (let p = 1; p <= pages; p++) { doc.setPage(p); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(120); doc.text(PDFX(`Generated ${new Date().toLocaleString()} by ${ME.name || ME.email} · MAN-SLA`), 10, H - 5); doc.text(`Page ${p} of ${pages}`, W - 10, H - 5, {align: 'right'}); doc.setTextColor(20); }
-    const fname = ('MAN-K6' + (batch ? '-' + batch : '') + (note ? '-provisional' : '')).replace(/[^\w.-]+/g, '-') + '.pdf';
+    const fname = ('MAN-K6-' + k6ProgName(PROG) + (batch ? '-' + batch : '') + (note ? '-provisional' : '')).replace(/[^\w.-]+/g, '-') + '.pdf';
     if (mode === 'print') { doc.autoPrint(); const url = doc.output('bloburl'); if (w && !w.closed) w.location.href = url; else if (!window.open(url, '_blank')) { toast('Your browser blocked the print tab, so the PDF was downloaded instead. Open it and print.'); await saveFile(fname, doc.output('blob')); } }
     else await saveFile(fname, doc.output('blob'));
   } catch (e) { console.error(e); if (w && !w.closed) w.close(); toast(errMsg(e)); }
@@ -231,6 +233,6 @@ async function k6Excel(S, rows, batch, note) {
   put('C' + fr, 'Name & Sign of Faculty', TNR(12), `C${fr}:F${fr}`); put('K' + fr, 'IMC', TNR(12));
   ws.views = [{state: 'frozen', ySplit: 10}];
   const buf = await wb.xlsx.writeBuffer();
-  const fname = ('MAN-K6' + (batch ? '-' + batch : '') + (note ? '-provisional' : '')).replace(/[^\w.-]+/g, '-') + '.xlsx';
+  const fname = ('MAN-K6-' + k6ProgName(PROG) + (batch ? '-' + batch : '') + (note ? '-provisional' : '')).replace(/[^\w.-]+/g, '-') + '.xlsx';
   await saveFile(fname, new Blob([buf], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
 }

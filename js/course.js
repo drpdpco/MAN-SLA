@@ -62,7 +62,7 @@ function mpListPlan(saved, groups) {
   return {rows, added: rows.filter(r => !r.o), changed, keep: rest.filter(o => groupsOf(o).length), drop: rest.filter(o => !groupsOf(o).length), groupsOf};
 }
 async function replaceMpList(progress) {
-  await refreshCatalog(); const saved = CATALOG_ITEMS.filter(i => i.kind === 'microproject'), P = mpListPlan(saved, await API.listGroups());
+  await refreshCatalog(); const saved = CATALOG_ITEMS.filter(i => i.kind === 'microproject'), P = mpListPlan(saved, await RAW.listGroups());
   const usual = saved.map(o => +o.marks).filter(Boolean), marks = usual.sort((a, b) => usual.filter(x => x === b).length - usual.filter(x => x === a).length)[0] || KINDS.microproject.marks;
   const total = P.rows.length + P.keep.length + P.drop.length; let n = 0; const step = () => progress(++n, total), now = Date.now();
   const store1 = ({id, ...o}, patch) => API.saveCatalog(id || null, {kind: 'microproject', due: '', lab: '', attachments: [], links: [], createdAt: now, ...o, ...patch, updatedAt: now});
@@ -336,7 +336,7 @@ async function catalogView(main) {
     $$('[data-ceadd]').forEach(b => b.onclick = () => { editing = blank(b.dataset.ceadd); removed = []; render(); $('#ceForm').scrollIntoView({block: 'start'}); });
     $$('[data-cedit]').forEach(b => b.onclick = () => { const i = CATALOG_ITEMS.find(x => x.id === b.dataset.cedit); editing = {...i, attachments: [...(i.attachments || [])], links: [...(i.links || [])]}; removed = []; render(); $('#ceForm').scrollIntoView({block: 'start'}); });
     $$('[data-cdel]').forEach(b => twoStep(b, 'Confirm delete', async () => {
-      const used = (await API.listGroups()).filter(g => mpId(g.mp) === b.dataset.cdel); // read again: another teacher may have just allotted it
+      const used = (await RAW.listGroups()).filter(g => mpId(g.mp) === b.dataset.cdel); // read again: another teacher may have just allotted it
       if (used.length) throw {message: 'Not deleted: allotted to ' + used.map(g => g.name).join(', ') + '. Give the group another micro project first, under Groups.'};
       await API.deleteCatalog(b.dataset.cdel); await refreshCatalog(); toast('Removed from the list. Activities already allotted are not affected.'); render(); }));
     if ($('#ceClear')) twoStep($('#ceClear'), `Confirm: delete all ${CATALOG_ITEMS.length} assignments and micro projects`, async () => {
@@ -454,7 +454,7 @@ async function marksheetPDF(kind, list, mode, data) {
     const pages = doc.getNumberOfPages(), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
     for (let p = 1; p <= pages; p++) { doc.setPage(p); doc.setFontSize(7.5); doc.setTextColor(120); doc.text(PDFX(`Generated ${new Date().toLocaleString()} by ${ME.name || ME.email} · MAN-SLA`), 14, H - 7); doc.text(`Page ${p} of ${pages}`, W - 14, H - 7, {align: 'right'}); }
     const one = kind === 'class' ? 'class-' + (store.get('batchFilter', '') || 'all') : list.length === 1 ? (list[0].roll ? list[0].roll + '-' : '') + list[0].name : 'students-' + list.length;
-    const fname = ('MAN-marksheet-' + one).replace(/[^\w.-]+/g, '-').slice(0, 80) + '.pdf';
+    const fname = ('MAN-marksheet-' + (curProg() ? k6ProgName(curProg()) + '-' : '') + one).replace(/[^\w.-]+/g, '-').slice(0, 80) + '.pdf';
     if (mode === 'print') {
       doc.autoPrint(); const url = doc.output('bloburl');
       if (w && !w.closed) w.location.href = url; else if (!window.open(url, '_blank')) { toast('Your browser blocked the print tab, so the PDF was downloaded instead. Open it and print.'); await saveFile(fname, doc.output('blob')); }
@@ -466,7 +466,7 @@ function pdfHeader(doc, title) {
   doc.setTextColor(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
   doc.text(PDFX(CFG.institute || 'Management (315301)'), C, 15, {align: 'center'});
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-  doc.text(PDFX((CFG.institute ? 'Course: Management (315301) · ' : '') + 'Self Learning Assessment (SLA)'), C, 21, {align: 'center'});
+  doc.text(PDFX((CFG.institute ? 'Course: Management (315301) · ' : '') + (curProg() ? 'Program: ' + curProg() + ' · ' : '') + 'Self Learning Assessment (SLA)'), C, 21, {align: 'center'});
   doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(PDFX(title), C, 29, {align: 'center'});
   doc.setDrawColor(14, 107, 120); doc.setLineWidth(0.6); doc.line(14, 32, W - 14, 32);
   return 36;
